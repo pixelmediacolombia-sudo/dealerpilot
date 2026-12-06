@@ -300,10 +300,14 @@ export async function importFeed(
 
     const priorImageUrls = await getImageUrls(prior.id);
     const newImageUrls = n.images.map((i) => i.url);
-    const imagesChanged = isLuckiDealer
-      ? priorImageUrls.length === 0 && newImageUrls.length > 0
-      : priorImageUrls.length !== newImageUrls.length ||
-        priorImageUrls.some((u, i) => u !== newImageUrls[i]);
+    // Vincue photo URLs can be refreshed or signed URLs can expire between
+    // inventory runs. Reconcile Lucki's complete, non-empty source set on each
+    // import so the publisher does not keep retrying stale URLs. If the feed
+    // temporarily omits photos, retain the last known-good set.
+    const imagesChanged = newImageUrls.length > 0 && (
+      priorImageUrls.length !== newImageUrls.length ||
+      priorImageUrls.some((u, i) => u !== newImageUrls[i])
+    );
     if (imagesChanged) {
       drafts.push({
         changeType: "image_change",

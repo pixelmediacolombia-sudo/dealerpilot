@@ -2035,19 +2035,51 @@ router.get("/publishing/jobs/:id/photo/:index", async (req, res) => {
 
   req.log.info({ jobId: id, index, imageUrl }, "Photo proxy: fetching image");
 
-  let upstream: Response;
-  try {
-    upstream = await fetch(imageUrl, {
-      signal: AbortSignal.timeout(20_000),
-      headers: {
-        "User-Agent": "Mozilla/5.0 (compatible; DealerPilotBot/1.0)",
-        "Accept": "image/*,*/*;q=0.8",
-      },
-    });
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    req.log.error({ jobId: id, index, imageUrl, err: msg }, "Photo proxy: fetch threw");
-    res.status(502).json({ error: `Backend could not fetch image: ${msg}` });
+  let upstream: Response | null = null;
+  let fetchError: unknown = null;
+  const retryDelaysMs = [0, 300, 900];
+  for (let attempt = 0; attempt < retryDelaysMs.length; attempt++) {
+    const delayMs = retryDelaysMs[attempt]!;
+    if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
+    try {
+      upstream = await fetch(imageUrl, {
+        signal: AbortSignal.timeout(20_000),
+        headers: {
+          "User-Agent": "Mozilla/5.0 (compatible; DealerPilotBot/1.0)",
+          "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+        },
+      });
+      fetchError = null;
+    } catch (err) {
+      fetchError = err;
+      if (attempt < retryDelaysMs.length - 1) {
+        req.log.warn({ jobId: id, index, attempt: attempt + 1 }, "Photo proxy: upstream fetch failed; retrying");
+        continue;
+      }
+    }
+
+    if (!fetchError && upstream?.ok) break;
+    const retryableStatus = upstream != null && [429, 502, 503, 504].includes(upstream.status);
+    if (attempt < retryDelaysMs.length - 1 && (fetchError || retryableStatus)) {
+      req.log.warn(
+        { jobId: id, index, attempt: attempt + 1, status: upstream?.status ?? null },
+        "Photo proxy: upstream returned a transient error; retrying",
+      );
+      continue;
+    }
+    break;
+  }
+
+  if (fetchError) {
+    const msg = fetchError instanceof Error ? fetchError.message : String(fetchError);
+    req.log.error({ jobId: id, index, imageUrl, err: msg }, "Photo proxy: fetch threw after retries");
+    res.status(502).json({ error: `Backend could not fetch image after retries: ${msg}` });
+    return;
+  }
+
+  if (!upstream) {
+    req.log.error({ jobId: id, index, imageUrl }, "Photo proxy: no upstream response after retries");
+    res.status(502).json({ error: "Backend could not fetch image after retries" });
     return;
   }
 

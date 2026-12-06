@@ -41,13 +41,38 @@ async function probePhotoUrl(
   }
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  const timeout = setTimeout(() => controller.abort(), timeoutMs * 3 + 900);
+  let response: Response | null = null;
+  let lastError: unknown = null;
+  const retryDelaysMs = [0, 300, 600];
   try {
-    const response = await fetcher(url, {
-      method: "GET",
-      redirect: "follow",
-      signal: controller.signal,
-    });
+    for (let attempt = 0; attempt < retryDelaysMs.length; attempt++) {
+      if (retryDelaysMs[attempt]! > 0) {
+        await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt]!));
+      }
+      try {
+        response = await fetcher(url, {
+          method: "GET",
+          redirect: "follow",
+          signal: controller.signal,
+          headers: {
+            "User-Agent": "Mozilla/5.0 (compatible; DealerPilotBot/1.0)",
+            "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+          },
+        });
+        lastError = null;
+      } catch (error) {
+        lastError = error;
+      }
+
+      if (!lastError && response?.ok) break;
+      const retryableStatus = response != null && [429, 502, 503, 504].includes(response.status);
+      if (attempt < retryDelaysMs.length - 1 && (lastError || retryableStatus)) continue;
+      break;
+    }
+
+    if (lastError) throw lastError;
+    if (!response) throw new Error("photo request returned no response");
     if (!response.ok) {
       const result = {
         ok: false,
