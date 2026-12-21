@@ -21,6 +21,7 @@ import type { PipelineContext } from "../pipeline";
 import { STUDIO_EXTERIOR_CLASSIFICATIONS } from "../providers/types";
 import { briaProductShot } from "../providers/falai";
 import { checkFalBudget, recordFalUsage, ESTIMATED_COST_PER_FAL_COMPOSITE_USD } from "../../workers/costGuardrail";
+import { MAX_EXTERNAL_IMAGE_BYTES, readLimitedResponseBuffer } from "../../lib/limitedResponseBody";
 
 // Scene description sent to BRIA Product Shot for every Alpha Motorsport studio exterior.
 // The reference background is a white curved automotive studio with a circular elevated
@@ -56,7 +57,7 @@ async function downloadAndSave(
   const filename = `${prefix}-${vehicleId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.${ext}`;
 
   const uploadDir = getAiPhotosDir();
-  const buf = Buffer.from(await res.arrayBuffer());
+  const buf = await readLimitedResponseBuffer(res, MAX_EXTERNAL_IMAGE_BYTES);
   fs.writeFileSync(path.join(uploadDir, filename), buf);
   return `/api/static/ai-photos/${filename}`;
 }

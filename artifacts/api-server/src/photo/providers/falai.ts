@@ -7,6 +7,7 @@
 //   The fal.ai queue silently stalls on payloads > ~2 MB.
 //   Solution: upload local files to fal.ai storage once (module-level cache), then pass CDN URLs.
 import type { BackgroundRemovalResult, IBackgroundRemovalProvider } from "./types";
+import { MAX_EXTERNAL_IMAGE_BYTES, readLimitedResponseBuffer } from "../../lib/limitedResponseBody";
 
 const FAL_DIRECT_BASE   = "https://fal.run";
 const FAL_QUEUE_BASE    = "https://queue.fal.run";
@@ -45,7 +46,7 @@ async function downloadBuffer(imageUrl: string): Promise<Buffer> {
   }
   const res = await fetch(fetchUrl, { signal: AbortSignal.timeout(30_000) });
   if (!res.ok) throw new Error(`Download failed (${res.status}): ${fetchUrl}`);
-  return Buffer.from(await res.arrayBuffer());
+  return readLimitedResponseBuffer(res, MAX_EXTERNAL_IMAGE_BYTES);
 }
 
 /**
@@ -57,11 +58,11 @@ async function toDataUrl(imageUrl: string): Promise<string> {
   if (imageUrl.startsWith("/api/")) {
     fetchUrl = `http://localhost:${process.env["PORT"] ?? 8080}${imageUrl}`;
   }
-  const res = await fetch(fetchUrl);
+  const res = await fetch(fetchUrl, { signal: AbortSignal.timeout(30_000) });
   if (!res.ok) throw new Error(`Failed to download image (${res.status}): ${fetchUrl}`);
   const contentType = res.headers.get("content-type") ?? "image/jpeg";
-  const buf = await res.arrayBuffer();
-  return `data:${contentType};base64,${Buffer.from(buf).toString("base64")}`;
+  const buf = await readLimitedResponseBuffer(res, 10 * 1024 * 1024);
+  return `data:${contentType};base64,${buf.toString("base64")}`;
 }
 
 // ── Public URL resolution ─────────────────────────────────────────────────────
@@ -70,6 +71,15 @@ async function toDataUrl(imageUrl: string): Promise<string> {
 //   2. A local /api/* path -> build a public URL via BACKEND_PUBLIC_URL.
 //   3. Fallback -> upload to fal.ai storage via the two-step initiate-then-PUT flow.
 const falStorageCache = new Map<string, string>();
+const MAX_FAL_STORAGE_CACHE_ENTRIES = 1_024;
+
+function cacheFalStorageUrl(source: string, publicUrl: string): void {
+  if (!falStorageCache.has(source) && falStorageCache.size >= MAX_FAL_STORAGE_CACHE_ENTRIES) {
+    const oldest = falStorageCache.keys().next().value;
+    if (oldest !== undefined) falStorageCache.delete(oldest);
+  }
+  falStorageCache.set(source, publicUrl);
+}
 
 interface FalStorageInitiateResult { upload_url: string; file_url: string }
 
@@ -93,7 +103,7 @@ async function toPublicFalUrl(imageUrl: string, apiKey: string): Promise<string>
   ).replace(/\/+$/, "");
   if (backendPublicUrl && imageUrl.startsWith("/")) {
     const publicUrl = `${backendPublicUrl}${imageUrl}`;
-    falStorageCache.set(imageUrl, publicUrl);
+    cacheFalStorageUrl(imageUrl, publicUrl);
     return publicUrl;
   }
 
@@ -125,7 +135,7 @@ async function toPublicFalUrl(imageUrl: string, apiKey: string): Promise<string>
   });
   if (!putRes.ok) throw new Error(`fal.ai storage PUT failed (${putRes.status})`);
 
-  falStorageCache.set(imageUrl, file_url);
+  cacheFalStorageUrl(imageUrl, file_url);
   return file_url;
 }
 

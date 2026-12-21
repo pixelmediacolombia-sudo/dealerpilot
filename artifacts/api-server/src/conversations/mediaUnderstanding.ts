@@ -1,6 +1,7 @@
 import sharp from "sharp";
 import { ensureCompatibleFormat, speechToText } from "@workspace/integrations-openai-ai-server/audio";
 import { openai } from "@workspace/integrations-openai-ai-server";
+import { readLimitedResponseBuffer, ResponseBodyTooLargeError } from "../lib/limitedResponseBody";
 
 export type ConversationImage = {
   src?: string;
@@ -24,7 +25,8 @@ export type ConversationMediaUnderstanding = {
 const MAX_AUDIO_BYTES = 6 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
 
-function dataUrlBuffer(value: string): { buffer: Buffer; mimeType: string } | null {
+function dataUrlBuffer(value: string, maxBytes: number): { buffer: Buffer; mimeType: string } | null {
+  if (value.length > Math.ceil(maxBytes * 4 / 3) + 128) return null;
   const match = value.match(/^data:([^;,]+)?;base64,([a-z0-9+/=\s]+)$/i);
   if (!match) return null;
   const buffer = Buffer.from(match[2].replace(/\s+/g, ""), "base64");
@@ -32,14 +34,19 @@ function dataUrlBuffer(value: string): { buffer: Buffer; mimeType: string } | nu
 }
 
 async function fetchBuffer(source: string, maxBytes: number): Promise<{ buffer: Buffer; mimeType: string } | null> {
-  const data = dataUrlBuffer(source);
+  const data = dataUrlBuffer(source, maxBytes);
   if (data) return data.buffer.length <= maxBytes ? data : null;
   if (!/^https?:\/\//i.test(source)) return null;
   const response = await fetch(source, { signal: AbortSignal.timeout(12_000) });
   if (!response.ok) return null;
   const mimeType = response.headers.get("content-type") || "application/octet-stream";
-  const buffer = Buffer.from(await response.arrayBuffer());
-  return buffer.length <= maxBytes ? { buffer, mimeType } : null;
+  try {
+    const buffer = await readLimitedResponseBuffer(response, maxBytes);
+    return buffer.length > 0 ? { buffer, mimeType } : null;
+  } catch (error) {
+    if (error instanceof ResponseBodyTooLargeError) return null;
+    throw error;
+  }
 }
 
 async function imageDataUrl(image: ConversationImage): Promise<string | null> {

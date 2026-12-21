@@ -6,6 +6,7 @@ import sharp from "sharp";
 import { openai } from "@workspace/integrations-openai-ai-server";
 import type { ClassificationResult, IClassificationProvider } from "./types";
 import { PHOTO_CLASSIFICATIONS, EXTERIOR_CLASSIFICATIONS } from "./types";
+import { MAX_EXTERNAL_IMAGE_BYTES, readLimitedResponseBuffer } from "../../lib/limitedResponseBody";
 
 const MODEL = "gpt-5-mini";
 const SYSTEM_PROMPT = `You are an expert automotive photo classifier for a luxury car dealership AI system.
@@ -79,7 +80,7 @@ async function readImageBuffer(urlOrPath: string): Promise<Buffer> {
   if (urlOrPath.startsWith("http://") || urlOrPath.startsWith("https://")) {
     const response = await fetch(urlOrPath, { signal: AbortSignal.timeout(20_000) });
     if (!response.ok) throw new Error(`Image fetch failed ${response.status}`);
-    return Buffer.from(await response.arrayBuffer());
+    return readLimitedResponseBuffer(response, MAX_EXTERNAL_IMAGE_BYTES);
   }
 
   return fs.readFileSync(urlOrPath);

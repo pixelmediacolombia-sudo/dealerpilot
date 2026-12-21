@@ -2,13 +2,8 @@ import assert from "node:assert/strict";
 import { test, mock } from "node:test";
 import { fetchFeedXml } from "./feedSource.ts";
 
-const xmlResponse = (body = "<inventory />", status = 200, headers = { "content-type": "application/xml" }) => ({
-  ok: status >= 200 && status < 300,
-  status,
-  statusText: status === 200 ? "OK" : "Unauthorized",
-  headers: { get: (name) => headers[name.toLowerCase()] ?? null },
-  text: async () => body,
-});
+const xmlResponse = (body = "<inventory />", status = 200, headers = { "content-type": "application/xml" }) =>
+  new Response(body, { status, statusText: status === 200 ? "OK" : "Unauthorized", headers });
 
 test("feed fetch sends runtime headers without putting them in error text", async () => {
   let request;
@@ -77,4 +72,18 @@ test("feed fetch aborts on timeout", async () => {
     /Feed request timed out/,
   );
   timeoutMock.mock.restore();
+});
+
+test("feed fetch rejects a declared oversized body", async () => {
+  const fetchMock = mock.method(globalThis, "fetch", async () =>
+    xmlResponse("<inventory />", 200, {
+      "content-type": "application/xml",
+      "content-length": String(25 * 1024 * 1024 + 1),
+    }),
+  );
+  await assert.rejects(
+    fetchFeedXml("https://inventory.example.test/feed.xml"),
+    /Response body exceeds 26214400 bytes/,
+  );
+  fetchMock.mock.restore();
 });

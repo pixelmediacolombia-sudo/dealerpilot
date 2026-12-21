@@ -364,7 +364,7 @@ test("automatic batch creation applies Lucki-only completeness priority", () => 
 
 test("Lucki batches preflight every source photo before selecting or assigning", () => {
   assert.match(luckiPhotoReadinessSource, /at least 10 photos/);
-  assert.match(luckiPhotoReadinessSource, /response\.arrayBuffer\(\)/);
+  assert.match(luckiPhotoReadinessSource, /response\.body\.getReader\(\)/);
   assert.match(autoPublishSource, /dealerId === LUCKI_MAZDA_DEALER_ID[\s\S]*checkLuckiPhotoSetDownloadable/);
   assert.match(autoPublishForecastSource, /dealerId === LUCKI_MAZDA_DEALER_ID[\s\S]*checkLuckiPhotoSetDownloadable/);
   assert.match(workerSource, /dealerId === LUCKI_MAZDA_DEALER_ID[\s\S]*checkLuckiPhotoSetDownloadable/);

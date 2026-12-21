@@ -14,6 +14,7 @@ import { and, asc, desc, eq, ilike, inArray, or, type SQL } from "drizzle-orm";
 import { syncSoldMarketplaceState } from "../marketplace/soldState";
 import { resolveDealerId } from "./auth";
 import { getDealerDefaultLotLocation } from "../lib/dealer";
+import { parseVehicleId } from "./vehicleId";
 
 const router: IRouter = Router();
 
@@ -223,7 +224,11 @@ router.get("/vehicles", async (req, res) => {
 });
 
 router.get("/vehicles/:id", async (req, res) => {
-  const id = Number(req.params.id);
+  const id = parseVehicleId(req.params.id);
+  if (id === null) {
+    res.status(400).json({ error: "Invalid vehicle id" });
+    return;
+  }
   const dealerId = resolveDealerId(req, res, DEALER_ID);
   const [vehicle] = await db
     .select(vehicleResponseColumns)
@@ -325,7 +330,11 @@ const DownPaymentOverrideBody = z.object({
 });
 
 router.patch("/vehicles/:id/down-payment", async (req, res) => {
-  const id = Number(req.params.id);
+  const id = parseVehicleId(req.params.id);
+  if (id === null) {
+    res.status(400).json({ error: "Invalid vehicle id" });
+    return;
+  }
   const dealerId = resolveDealerId(req, res, DEALER_ID);
   const parsed = DownPaymentOverrideBody.safeParse(req.body ?? {});
   if (!parsed.success) {
@@ -360,7 +369,11 @@ router.patch("/vehicles/:id/down-payment", async (req, res) => {
 });
 
 router.patch("/vehicles/:id/status", async (req, res) => {
-  const id = Number(req.params.id);
+  const id = parseVehicleId(req.params.id);
+  if (id === null) {
+    res.status(400).json({ error: "Invalid vehicle id" });
+    return;
+  }
   const dealerId = resolveDealerId(req, res, DEALER_ID);
   const parsed = StatusBody.safeParse(req.body);
   if (!parsed.success) {

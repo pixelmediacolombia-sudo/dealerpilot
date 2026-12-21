@@ -258,7 +258,7 @@ function validateVehicleForPublish(vehicle: {
   model: string;
   price: number | null;
   mileage: number | null;
-  status?: string | null;
+  status: string | null;
   soldAt?: Date | null;
 }, imageCount: number): { eligible: boolean; reason: string | null } {
   if (vehicle.dealerId === LUCKI_MAZDA_DEALER_ID && isLuckiVehicleBlockedFromPublish(vehicle)) {

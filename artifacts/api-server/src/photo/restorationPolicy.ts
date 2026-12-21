@@ -1,6 +1,7 @@
 import fs from "fs";
 import sharp from "sharp";
 import { PHOTO_CLASSIFICATIONS } from "./providers/types";
+import { MAX_EXTERNAL_IMAGE_BYTES, readLimitedResponseBuffer } from "../lib/limitedResponseBody";
 
 export type PhotoProcessingMode = "fidelity-first" | "balanced" | "strong-restoration";
 export type PresetPhotoDirectorMode = "economy" | "balanced" | "premium";
@@ -106,7 +107,7 @@ export async function fetchImageBufferForPolicy(urlOrPath: string): Promise<Buff
   if (urlOrPath.startsWith("http://") || urlOrPath.startsWith("https://")) {
     const res = await fetch(urlOrPath, { signal: AbortSignal.timeout(20_000) });
     if (!res.ok) throw new Error(`Fetch failed ${urlOrPath}: ${res.status}`);
-    return Buffer.from(await res.arrayBuffer());
+    return readLimitedResponseBuffer(res, MAX_EXTERNAL_IMAGE_BYTES);
   }
   return fs.readFileSync(urlOrPath);
 }

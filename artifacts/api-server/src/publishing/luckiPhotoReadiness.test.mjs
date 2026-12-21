@@ -72,3 +72,68 @@ test("Lucki photo preflight rejects non-image responses", async () => {
   assert.equal(result.downloadablePhotos, 9);
   assert.match(result.reason ?? "", /9 of 10/);
 });
+
+test("Lucki photo preflight stops an oversized stream without buffering the image", async () => {
+  clearLuckiPhotoProbeCache();
+  let pulls = 0;
+  let cancelled = false;
+  const oversized = new ReadableStream({
+    pull(controller) {
+      pulls++;
+      controller.enqueue(new Uint8Array(1024 * 1024));
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  const result = await checkLuckiPhotoSetDownloadable(images(), {
+    fetcher: async (url) => url.endsWith("photo-1.jpg")
+      ? new Response(oversized, { headers: { "content-type": "image/jpeg" } })
+      : imageResponse(),
+  });
+
+  assert.equal(result.ready, false);
+  assert.deepEqual(result.failedUrls, ["https://cdn.example.test/vehicle/photo-1.jpg"]);
+  assert.equal(cancelled, true);
+  assert.ok(pulls <= 28, `stream pulled ${pulls} MB`);
+});
+
+test("Lucki photo preflight rejects an oversized content length before reading the body", async () => {
+  clearLuckiPhotoProbeCache();
+  let pulls = 0;
+  let cancelled = false;
+  const oversized = new ReadableStream({
+    pull(controller) {
+      pulls++;
+      controller.enqueue(new Uint8Array([1]));
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  const result = await checkLuckiPhotoSetDownloadable(images(), {
+    fetcher: async (url) => url.endsWith("photo-1.jpg")
+      ? new Response(oversized, { headers: { "content-type": "image/jpeg", "content-length": String(26 * 1024 * 1024) } })
+      : imageResponse(),
+  });
+
+  assert.equal(result.ready, false);
+  assert.equal(cancelled, true);
+  assert.ok(pulls <= 1, `stream pulled ${pulls} chunks`);
+});
+
+test("Lucki photo preflight evicts old probe results when the cache is full", async () => {
+  clearLuckiPhotoProbeCache();
+  let calls = 0;
+  const fetcher = async () => {
+    calls++;
+    return imageResponse();
+  };
+  const batch = (n) => images().map((image) => ({ url: image.url.replace("/vehicle/", `/vehicle/${n}/`) }));
+  for (let n = 0; n < 103; n++) {
+    assert.equal((await checkLuckiPhotoSetDownloadable(batch(n), { fetcher })).ready, true);
+  }
+  assert.equal(calls, 1_030);
+  assert.equal((await checkLuckiPhotoSetDownloadable(batch(0), { fetcher })).ready, true);
+  assert.equal(calls, 1_040);
+});

@@ -42,6 +42,7 @@ import { buildFallbackMarketplaceCopy } from "../publishing/marketplaceCopy";
 import { vehicleOperationalColumns } from "../lib/vehicleColumns";
 import { isLuckiVehicleBlockedFromPublish } from "../inventory/luckiMarketplacePolicy";
 import { resolveDealerId } from "./auth";
+import { MAX_EXTERNAL_IMAGE_BYTES, readLimitedResponseBuffer } from "../lib/limitedResponseBody";
 
 // Dealer scope: Alpha Motorsport = dealer_id 1. Alpha remains restricted to
 // verified Manassas inventory; other dealers use their own persisted lot.
@@ -2108,7 +2109,14 @@ router.get("/publishing/jobs/:id/photo/:index", async (req, res) => {
     return;
   }
 
-  const buffer = Buffer.from(await upstream.arrayBuffer());
+  let buffer: Buffer;
+  try {
+    buffer = await readLimitedResponseBuffer(upstream, MAX_EXTERNAL_IMAGE_BYTES);
+  } catch (error) {
+    req.log.warn({ jobId: id, index, err: error }, "Photo proxy: upstream image exceeded download limit or failed");
+    res.status(502).json({ error: "Upstream image could not be read within the 25 MB limit" });
+    return;
+  }
   const declaredContentType = (upstream.headers.get("content-type") || "").toLowerCase();
   const contentType = declaredContentType || sniffImageContentType(buffer) || "";
   if (!contentType.startsWith("image/")) {

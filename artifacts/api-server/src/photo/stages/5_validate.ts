@@ -23,6 +23,7 @@ import fs from "fs";
 import type { PipelineContext } from "../pipeline";
 import { STUDIO_EXTERIOR_CLASSIFICATIONS } from "../providers/types";
 import { getLocalAiPhotoPath } from "../staticAssets";
+import { MAX_EXTERNAL_IMAGE_BYTES, readLimitedResponseBuffer } from "../../lib/limitedResponseBody";
 
 const MIN_WIDTH  = 1024;
 const MIN_HEIGHT =  640;
@@ -57,7 +58,7 @@ async function resolveBuffer(url: string): Promise<Buffer | null> {
     if (url.startsWith("http://") || url.startsWith("https://")) {
       const res = await fetch(url, { signal: AbortSignal.timeout(12_000) });
       if (!res.ok) return null;
-      return Buffer.from(await res.arrayBuffer());
+      return readLimitedResponseBuffer(res, MAX_EXTERNAL_IMAGE_BYTES);
     }
     return null;
   } catch {

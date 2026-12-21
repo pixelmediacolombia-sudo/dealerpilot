@@ -18,6 +18,22 @@ const DEFAULT_DEALER_ID = 1;
 // ─── In-memory cache: vehicleId → { result, expiresAt } ──────────────────────
 const analysisCache = new Map<number, { result: GmAnalysisResult; expiresAt: number }>();
 const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const MAX_CACHED_ANALYSES = 512;
+
+function cacheAnalysis(vehicleId: number, result: GmAnalysisResult): void {
+  const now = Date.now();
+  if (!analysisCache.has(vehicleId) && analysisCache.size >= MAX_CACHED_ANALYSES) {
+    for (const [id, entry] of analysisCache) {
+      if (entry.expiresAt <= now) analysisCache.delete(id);
+    }
+    while (analysisCache.size >= MAX_CACHED_ANALYSES) {
+      const oldest = analysisCache.keys().next().value;
+      if (oldest === undefined) break;
+      analysisCache.delete(oldest);
+    }
+  }
+  analysisCache.set(vehicleId, { result, expiresAt: now + CACHE_TTL_MS });
+}
 
 /**
  * Read-only accessor for other route modules (e.g. batch creation guardrail).
@@ -25,7 +41,11 @@ const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
  */
 export function getCachedGmDecision(vehicleId: number): GmAnalysisResult | null {
   const entry = analysisCache.get(vehicleId);
-  if (!entry || Date.now() > entry.expiresAt) return null;
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    analysisCache.delete(vehicleId);
+    return null;
+  }
   return entry.result;
 }
 
@@ -248,7 +268,7 @@ Respond ONLY with a valid JSON object matching this exact schema:
 
   // Cache only non-what-if analyses
   if (!priceDeltaPercent) {
-    analysisCache.set(vehicleId, { result, expiresAt: Date.now() + CACHE_TTL_MS });
+    cacheAnalysis(vehicleId, result);
   }
 
   res.json(result);

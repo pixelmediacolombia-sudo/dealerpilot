@@ -1,4 +1,5 @@
 import { CURRENT_SAMPLE_FEED } from "./sampleFeed";
+import { readLimitedResponseBuffer } from "../lib/limitedResponseBody";
 
 export type FetchFeedOptions = {
   headers?: Readonly<Record<string, string>>;
@@ -6,6 +7,7 @@ export type FetchFeedOptions = {
 };
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+const MAX_FEED_BYTES = 25 * 1024 * 1024;
 
 // Hosts that must never be fetched: a dealer-supplied feed URL is attacker-
 // controllable input, so we block loopback/link-local/metadata targets to
@@ -73,28 +75,29 @@ export async function fetchFeedXml(
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
-  let res: Response;
   try {
-    res = await fetch(parsed.toString(), {
-      redirect: "error",
-      headers: options.headers,
-      signal: controller.signal,
-    });
-  } catch (error) {
-    if (controller.signal.aborted) throw new Error("Feed request timed out");
-    if (error instanceof TypeError) throw new Error("Feed request failed before receiving a response");
-    throw new Error("Feed request failed before receiving a response");
+    let res: Response;
+    try {
+      res = await fetch(parsed.toString(), {
+        redirect: "error",
+        headers: options.headers,
+        signal: controller.signal,
+      });
+    } catch {
+      if (controller.signal.aborted) throw new Error("Feed request timed out");
+      throw new Error("Feed request failed before receiving a response");
+    }
+    if (!res.ok) {
+      throw new Error(`Feed request failed: ${res.status} ${res.statusText}`);
+    }
+    const contentType = res.headers.get("content-type")?.toLowerCase() ?? "";
+    if (!contentType.includes("xml") && !contentType.includes("rss") && !contentType.includes("atom")) {
+      throw new Error("Feed response was not XML");
+    }
+    const body = (await readLimitedResponseBuffer(res, MAX_FEED_BYTES)).toString("utf8");
+    if (!body.trim()) throw new Error("Feed response was empty");
+    return body;
   } finally {
     clearTimeout(timeout);
   }
-  if (!res.ok) {
-    throw new Error(`Feed request failed: ${res.status} ${res.statusText}`);
-  }
-  const contentType = res.headers.get("content-type")?.toLowerCase() ?? "";
-  if (!contentType.includes("xml") && !contentType.includes("rss") && !contentType.includes("atom")) {
-    throw new Error("Feed response was not XML");
-  }
-  const body = await res.text();
-  if (!body.trim()) throw new Error("Feed response was empty");
-  return body;
 }

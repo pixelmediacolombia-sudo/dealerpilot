@@ -8,6 +8,7 @@ import path from "path";
 import sharp from "sharp";
 import { aiPhotoJobsTable, db } from "@workspace/db";
 import { eq } from "drizzle-orm";
+import { MAX_EXTERNAL_IMAGE_BYTES, readLimitedResponseBuffer } from "../../lib/limitedResponseBody";
 import type { PipelineContext } from "../pipeline";
 import { EXTERIOR_CLASSIFICATIONS, STUDIO_EXTERIOR_CLASSIFICATIONS } from "../providers/types";
 import { getImageRestorationProvider } from "../providers";
@@ -91,7 +92,7 @@ async function fetchBuffer(urlOrPath: string): Promise<Buffer> {
   if (urlOrPath.startsWith("http://") || urlOrPath.startsWith("https://")) {
     const res = await fetch(urlOrPath, { signal: AbortSignal.timeout(20_000) });
     if (!res.ok) throw new Error(`Fetch failed ${urlOrPath}: ${res.status}`);
-    return Buffer.from(await res.arrayBuffer());
+    return readLimitedResponseBuffer(res, MAX_EXTERNAL_IMAGE_BYTES);
   }
   return fs.readFileSync(urlOrPath);
 }

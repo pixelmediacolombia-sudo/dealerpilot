@@ -2,6 +2,7 @@ const PHOTO_PROBE_TIMEOUT_MS = 4_000;
 const PHOTO_PROBE_SUCCESS_CACHE_MS = 10 * 60_000;
 const PHOTO_PROBE_FAILURE_CACHE_MS = 2 * 60_000;
 const MAX_PHOTO_BYTES = 25 * 1024 * 1024;
+const MAX_CACHED_PHOTO_PROBES = 1_024;
 const DEFAULT_CONCURRENCY = 4;
 
 type PhotoFetcher = (input: string, init?: RequestInit) => Promise<Response>;
@@ -22,6 +23,41 @@ export type LuckiPhotoReadiness = {
 
 const photoProbeCache = new Map<string, ProbeCacheEntry>();
 
+function cacheProbe(url: string, result: ProbeCacheEntry): ProbeCacheEntry {
+  if (!photoProbeCache.has(url) && photoProbeCache.size >= MAX_CACHED_PHOTO_PROBES) {
+    const now = Date.now();
+    for (const [key, entry] of photoProbeCache) {
+      if (entry.expiresAt <= now) photoProbeCache.delete(key);
+    }
+    while (photoProbeCache.size >= MAX_CACHED_PHOTO_PROBES) {
+      const oldest = photoProbeCache.keys().next().value;
+      if (oldest === undefined) break;
+      photoProbeCache.delete(oldest);
+    }
+  }
+  photoProbeCache.set(url, result);
+  return result;
+}
+
+async function countPhotoBytes(response: Response): Promise<number> {
+  if (!response.body) return 0;
+  const reader = response.body.getReader();
+  let bytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) return bytes;
+      bytes += value.byteLength;
+      if (bytes > MAX_PHOTO_BYTES) {
+        await reader.cancel();
+        return bytes;
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 function uniquePhotoUrls(images: Array<{ url: string }>): string[] {
   return [...new Set(images.map((image) => image.url.trim()).filter(Boolean))];
 }
@@ -33,11 +69,11 @@ async function probePhotoUrl(
 ): Promise<ProbeCacheEntry> {
   const cached = photoProbeCache.get(url);
   if (cached && cached.expiresAt > Date.now()) return cached;
+  if (cached) photoProbeCache.delete(url);
 
   if (!/^https?:\/\//i.test(url)) {
     const result = { ok: false, reason: "photo URL is not absolute HTTP(S)", expiresAt: Date.now() + PHOTO_PROBE_FAILURE_CACHE_MS };
-    photoProbeCache.set(url, result);
-    return result;
+    return cacheProbe(url, result);
   }
 
   const controller = new AbortController();
@@ -79,8 +115,7 @@ async function probePhotoUrl(
         reason: `photo returned HTTP ${response.status}`,
         expiresAt: Date.now() + PHOTO_PROBE_FAILURE_CACHE_MS,
       };
-      photoProbeCache.set(url, result);
-      return result;
+      return cacheProbe(url, result);
     }
 
     const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
@@ -90,37 +125,46 @@ async function probePhotoUrl(
         reason: `photo returned invalid content type ${contentType}`,
         expiresAt: Date.now() + PHOTO_PROBE_FAILURE_CACHE_MS,
       };
-      photoProbeCache.set(url, result);
-      return result;
+      return cacheProbe(url, result);
     }
 
-    const bytes = await response.arrayBuffer();
-    if (bytes.byteLength === 0) {
-      const result = { ok: false, reason: "photo response was empty", expiresAt: Date.now() + PHOTO_PROBE_FAILURE_CACHE_MS };
-      photoProbeCache.set(url, result);
-      return result;
-    }
-    if (bytes.byteLength > MAX_PHOTO_BYTES) {
+    const contentLength = Number(response.headers.get("content-length"));
+    if (Number.isFinite(contentLength) && contentLength > MAX_PHOTO_BYTES) {
       const result = {
         ok: false,
         reason: `photo exceeds ${MAX_PHOTO_BYTES / (1024 * 1024)} MB download limit`,
         expiresAt: Date.now() + PHOTO_PROBE_FAILURE_CACHE_MS,
       };
-      photoProbeCache.set(url, result);
-      return result;
+      return cacheProbe(url, result);
+    }
+
+    const bytes = await countPhotoBytes(response);
+    if (bytes === 0) {
+      const result = { ok: false, reason: "photo response was empty", expiresAt: Date.now() + PHOTO_PROBE_FAILURE_CACHE_MS };
+      return cacheProbe(url, result);
+    }
+    if (bytes > MAX_PHOTO_BYTES) {
+      const result = {
+        ok: false,
+        reason: `photo exceeds ${MAX_PHOTO_BYTES / (1024 * 1024)} MB download limit`,
+        expiresAt: Date.now() + PHOTO_PROBE_FAILURE_CACHE_MS,
+      };
+      return cacheProbe(url, result);
     }
 
     const result = { ok: true, reason: null, expiresAt: Date.now() + PHOTO_PROBE_SUCCESS_CACHE_MS };
-    photoProbeCache.set(url, result);
-    return result;
+    return cacheProbe(url, result);
   } catch (error) {
     const reason = error instanceof Error && error.name === "AbortError"
       ? `photo download timed out after ${timeoutMs}ms`
       : `photo download failed: ${error instanceof Error ? error.message : String(error)}`;
     const result = { ok: false, reason, expiresAt: Date.now() + PHOTO_PROBE_FAILURE_CACHE_MS };
-    photoProbeCache.set(url, result);
-    return result;
+    return cacheProbe(url, result);
   } finally {
+    if (response?.body && !response.bodyUsed) {
+      void response.body.cancel().catch(() => {});
+    }
+    controller.abort();
     clearTimeout(timeout);
   }
 }

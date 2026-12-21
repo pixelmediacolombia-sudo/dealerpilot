@@ -13,6 +13,7 @@
 
 import type { Logger } from "pino";
 import { ALPHA_VEHICLE_LOCATION_IDS } from "../lib/dealer";
+import { readLimitedResponseBuffer } from "../lib/limitedResponseBody";
 
 const BASE_URL = "https://www.alphamotorsport.net/used-cars";
 
@@ -28,7 +29,7 @@ async function fetchPage(locationId: string, page: number): Promise<string> {
     signal: AbortSignal.timeout(20_000),
   });
   if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${url}`);
-  return res.text();
+  return (await readLimitedResponseBuffer(res, 5 * 1024 * 1024)).toString("utf8");
 }
 
 /**
